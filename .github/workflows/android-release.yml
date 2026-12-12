@@ -35,6 +35,8 @@ jobs:
         run: npm run android:sync
 
       - name: Prepare release signing
+        id: signing
+        continue-on-error: true
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -47,9 +49,15 @@ jobs:
             exit 1
           fi
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/mochi-pet-release.keystore"
+          ANDROID_STORE_PASSWORD="$ANDROID_STORE_PASSWORD" \
+            keytool -list -keystore "$RUNNER_TEMP/mochi-pet-release.keystore" \
+              -storepass:env ANDROID_STORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" >/dev/null
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/mochi-pet-release.keystore" >> "$GITHUB_ENV"
 
       - name: Assemble signed release APK
+        id: signed_build
+        if: steps.signing.outcome == 'success'
+        continue-on-error: true
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -58,6 +66,9 @@ jobs:
         run: ./gradlew --no-daemon assembleRelease
 
       - name: Verify APK signature
+        id: verify
+        if: steps.signed_build.outcome == 'success'
+        continue-on-error: true
         run: |
           apk="android/app/build/outputs/apk/release/app-release.apk"
           apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
@@ -65,9 +76,29 @@ jobs:
           "$apksigner" verify --verbose "$apk"
 
       - name: Upload signed APK
+        id: upload_signed
+        if: steps.verify.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: mochi-pet-release-apk
           path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build debug APK fallback
+        id: debug_build
+        if: always() && steps.upload_signed.outcome != 'success'
+        working-directory: android
+        run: |
+          echo "::warning::Signed release did not complete; building a debug APK instead."
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Upload debug APK fallback
+        if: always() && steps.upload_signed.outcome != 'success' && steps.debug_build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochi-pet-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30

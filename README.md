@@ -26,5 +26,6 @@ for `ANDROID_KEY_ALIAS`, and use the password file's contents for both
 keystore or its password.
 
 Run the **Android Release APK** workflow manually or push a version tag such
-as `v1.0.0`. It builds and signs `app-release.apk`, verifies the signature,
-and uploads it as the `mochi-pet-release-apk` workflow artifact.
+as `v1.0.0`. It builds and verifies the signed release APK before uploading
+`mochi-pet-release-apk`. If signing, release assembly, verification, or signed
+artifact upload fails, it builds and uploads `mochi-pet-debug-apk` instead.
